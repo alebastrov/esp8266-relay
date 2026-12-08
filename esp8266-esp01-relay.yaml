@@ -1,0 +1,320 @@
+# Board: Generic ESP8266 Board (Generic) ESP-01
+# Definition: definitions/boards/generic-esp8266/manifest.yaml
+
+esphome:
+  name: esp8266-relay-module-esp-01-1
+  friendly_name: esp8266 relay 1
+  on_boot:
+    priority: 250
+    then:
+      - lambda: |-
+          // Relay 1 startup behavior
+          auto r1_mode = id(relay_1_boot_mode).current_option();
+          if (r1_mode == "Always Off") {
+            id(relay_1).turn_off();
+          } else if (r1_mode == "Always On") {
+            id(relay_1).turn_on();
+          }
+
+          // Relay 2 startup behavior
+          auto r2_mode = id(relay_2_boot_mode).current_option();
+          if (r2_mode == "Always Off") {
+            id(relay_2).turn_off();
+          } else if (r2_mode == "Always On") {
+            id(relay_2).turn_on();
+          }
+      - component.update: relay_1_daily_on_time
+      - component.update: relay_1_last_on_time
+      - component.update: relay_2_daily_on_time
+      - component.update: relay_2_last_on_time
+
+esp8266:
+  board: esp01_1m
+  restore_from_flash: true
+
+# Required so GPIO1 (TX) is free for relay/switch output
+logger:
+  baud_rate: 0
+
+api:
+  encryption:
+    key: "7PXeGAs0+qZVsAKyiPrml3EQdhRm0CIn08J4kvzag8U="
+
+ota:
+  - platform: esphome
+
+web_server:
+  port: 80
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: esp8266-relay-m Fallback Hotspot
+    password: "jJGBQynpLJWx"
+
+captive_portal:
+
+debug:
+  update_interval: 5s
+
+globals:
+  # Relay 1 Globals
+  - id: r1_today_saved
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
+  - id: r1_last_saved
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
+  - id: r1_current_session
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
+  # Relay 2 Globals
+  - id: r2_today_saved
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
+  - id: r2_last_saved
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
+  - id: r2_current_session
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+    
+time:
+  - platform: homeassistant
+    id: ha_time
+    on_time:
+      - seconds: 0
+        minutes: 0
+        hours: 0
+        then:
+          - lambda: |-
+              id(r1_today_saved) = 0;
+              id(r1_current_session) = 0;
+              id(r2_today_saved) = 0;
+              id(r2_current_session) = 0;
+          - component.update: relay_1_daily_on_time
+          - component.update: relay_2_daily_on_time
+            
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(relay_1).state) {
+            id(r1_current_session) += 1;
+            id(relay_1_daily_on_time).update();
+            id(relay_1_last_on_time).update();
+          }
+          if (id(relay_2).state) {
+            id(r2_current_session) += 1;
+            id(relay_2_daily_on_time).update();
+            id(relay_2_last_on_time).update();
+          }
+          
+select:
+  - platform: template
+    name: "Relay 1 Power-On State"
+    id: relay_1_boot_mode
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Keep State"
+    options:
+      - "Always Off"
+      - "Always On"
+      - "Keep State"
+
+  - platform: template
+    name: "Relay 2 Power-On State"
+    id: relay_2_boot_mode
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_option: "Keep State"
+    options:
+      - "Always Off"
+      - "Always On"
+      - "Keep State"
+
+switch:
+  - platform: gpio
+    name: "Relay 1"
+    id: relay_1
+    pin:
+      number: GPIO0
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: |-
+          id(r1_current_session) = 0;
+      - component.update: relay_1_last_on_time
+    on_turn_off:
+      - lambda: |-
+          id(r1_today_saved) += id(r1_current_session);
+          id(r1_last_saved) = id(r1_current_session);
+          id(r1_current_session) = 0;
+      - component.update: relay_1_daily_on_time
+      - component.update: relay_1_last_on_time
+
+  - platform: gpio
+    name: "Relay 2"
+    id: relay_2
+    pin:
+      number: GPIO1
+      inverted: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: |-
+          id(r2_current_session) = 0;
+      - component.update: relay_2_last_on_time
+    on_turn_off:
+      - lambda: |-
+          id(r2_today_saved) += id(r2_current_session);
+          id(r2_last_saved) = id(r2_current_session);
+          id(r2_current_session) = 0;
+      - component.update: relay_2_daily_on_time
+      - component.update: relay_2_last_on_time
+
+button:
+  - platform: template
+    name: "Reset Relay 1 Counters"
+    id: reset_r1_counters
+    icon: "mdi:restart"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(r1_today_saved) = 0;
+          id(r1_last_saved) = 0;
+          id(r1_current_session) = 0;
+      - component.update: relay_1_daily_on_time
+      - component.update: relay_1_last_on_time
+
+  - platform: template
+    name: "Reset Relay 2 Counters"
+    id: reset_r2_counters
+    icon: "mdi:restart"
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(r2_today_saved) = 0;
+          id(r2_last_saved) = 0;
+          id(r2_current_session) = 0;
+      - component.update: relay_2_daily_on_time
+      - component.update: relay_2_last_on_time
+
+binary_sensor:
+  - platform: status
+    name: "Home Assistant Connection"
+    id: ha_connected
+    entity_category: diagnostic
+    filters:
+      - delayed_off: 60s
+    on_release:
+      then:
+        #- switch.turn_off: relay_1
+        
+text_sensor:
+  - platform: debug
+    device:
+      name: "Device Info"
+    reset_reason:
+      name: "Reset Reason"
+
+  - platform: template
+    name: "Uptime Since Last Boot"
+    id: uptime_human
+    icon: "mdi:clock-start"
+    entity_category: diagnostic
+    update_interval: never
+    lambda: |-
+      uint32_t seconds = static_cast<uint32_t>(id(uptime_seconds).state);
+      uint32_t days = seconds / 86400;
+      seconds %= 86400;
+      uint32_t hours = seconds / 3600;
+      seconds %= 3600;
+      uint32_t minutes = seconds / 60;
+      seconds %= 60;
+
+      char buffer[32];
+      if (days > 0) {
+        snprintf(buffer, sizeof(buffer), "%ud %uh %um %us", days, hours, minutes, seconds);
+      } else {
+        snprintf(buffer, sizeof(buffer), "%uh %um %us", hours, minutes, seconds);
+      }
+      return {buffer};
+
+sensor:
+  - platform: debug
+    free:
+      name: "Heap Free"
+    block:
+      name: "Heap Max Block"
+    fragmentation:
+      name: "Heap Fragmentation"
+    loop_time:
+      name: "Loop Time"
+    cpu_frequency:
+      name: "CPU Frequency"
+      
+  - platform: uptime
+    id: uptime_seconds
+    internal: true
+    update_interval: 5s
+    on_value:
+      - component.update: uptime_human
+        
+  - platform: template
+    name: "Relay 1 Closed Time Today"
+    id: relay_1_daily_on_time
+    unit_of_measurement: "s"
+    icon: "mdi:timer-outline"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    device_class: duration
+    update_interval: never
+    lambda: |-
+      return id(r1_today_saved) + id(r1_current_session);
+
+  - platform: template
+    name: "Relay 1 Last Closed Duration"
+    id: relay_1_last_on_time
+    unit_of_measurement: "s"
+    icon: "mdi:timer-sand"
+    accuracy_decimals: 0
+    state_class: measurement
+    device_class: duration
+    update_interval: never
+    lambda: |-
+      return id(relay_1).state ? id(r1_current_session) : id(r1_last_saved);
+
+  # Relay 2 Duration Sensors
+  - platform: template
+    name: "Relay 2 Closed Time Today"
+    id: relay_2_daily_on_time
+    unit_of_measurement: "s"
+    icon: "mdi:timer-outline"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    device_class: duration
+    update_interval: never
+    lambda: |-
+      return id(r2_today_saved) + id(r2_current_session);
+
+  - platform: template
+    name: "Relay 2 Last Closed Duration"
+    id: relay_2_last_on_time
+    unit_of_measurement: "s"
+    icon: "mdi:timer-sand"
+    accuracy_decimals: 0
+    state_class: measurement
+    device_class: duration
+    update_interval: never
+    lambda: |-
+      return id(relay_2).state ? id(r2_current_session) : id(r2_last_saved);
